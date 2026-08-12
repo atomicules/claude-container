@@ -42,12 +42,18 @@ RUN mkdir -p /workspace /home/node/.claude && \
 
 WORKDIR /workspace
 
+# Custom certs
+RUN --mount=type=secret,id=custom-cert cat /run/secrets/custom-cert > /home/node/custom-cert && chown node:node /home/node/custom-cert
+
 # Set up non-root user
 USER node
 
 # Install global packages
 ENV NPM_CONFIG_PREFIX=/usr/local/share/npm-global
 ENV PATH=$PATH:/usr/local/share/npm-global/bin
+
+# Should get ignored if not set
+ENV NODE_EXTRA_CA_CERTS=/home/node/custom-cert
 
 # Install Claude
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}

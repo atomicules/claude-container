@@ -1,9 +1,7 @@
 services:
   # Service with auth and workspace mounts
   claude-auth-workspace:
-    build:
-      context: ${CONTEXT}
-      dockerfile: ${CLAUDE_CONTAINER_DIR}/Dockerfile.claude
+    image: localhost/claude-auth-workspace:latest
     stdin_open: true
     tty: true
     userns_mode: keep-id

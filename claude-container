@@ -4,7 +4,7 @@ set -euo pipefail
 trap 'exit 1' INT
 
 BUILD=0
-IMAGE_NAME="localhost/claude-container_claude-auth-workspace"
+CERT="/dev/null"
 
 usage() {
   cat <<EOF
@@ -14,6 +14,7 @@ Launch a containerized Claude workspace in the given directory.
 
 Options:
   -b, --build    Force a rebuild of the container image
+  -c, --cert     Custom CA certificate path
   -h, --help     Show this help message and exit
 EOF
 }
@@ -24,6 +25,11 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     -b|--build)
       BUILD=1
+      shift
+      ;;
+    -c|--cert)
+      shift
+      export CERT=$1
       shift
       ;;
     -h|--help)
@@ -44,14 +50,14 @@ if [[ $# -eq 0 ]]; then
   exit 1
 fi
 
+if [[ $BUILD -eq 1 ]]; then
+  podman build --no-cache --secret=id=custom-cert,src="$CERT",type=file -f Dockerfile.claude -t claude-auth-workspace .
+fi
+
 RUN_DIR="$( cd "$(dirname "$( readlink "$0" || ls -1 "$0" )")" > /dev/null && pwd -P )"
 echo "RUN DIR: $RUN_DIR"
 
 WORKING_DIR=$( cd "$1" > /dev/null && pwd )
 cd "$WORKING_DIR" || exit 1
 
-if [[ $BUILD -eq 1 ]]; then
-  CONTEXT="$WORKING_DIR" CLAUDE_CONTAINER_DIR="$RUN_DIR" podman compose -f "$RUN_DIR/compose.yml" --in-pod false run --rm --build claude-auth-workspace
-else
-  CONTEXT="$WORKING_DIR" CLAUDE_CONTAINER_DIR="$RUN_DIR" podman compose -f "$RUN_DIR/compose.yml" --in-pod false run --rm claude-auth-workspace
-fi
+CONTEXT="$WORKING_DIR" CLAUDE_CONTAINER_DIR="$RUN_DIR" podman compose -f "$RUN_DIR/compose.yml" --in-pod false run --rm claude-auth-workspace
