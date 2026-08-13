@@ -54,6 +54,8 @@ ENV PATH=$PATH:/usr/local/share/npm-global/bin
 
 # Should get ignored if not set
 ENV NODE_EXTRA_CA_CERTS=/home/node/custom-cert
+ENV CURL_CA_BUNDLE=/home/node/custom-cert
+ENV SSL_CERT_FILE=/home/node/custom-cert
 
 # Install Claude
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
