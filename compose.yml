@@ -16,7 +16,7 @@ services:
     # - /home/node/.cache
     # - /home/node/.npm
     # - /home/node/.local
-    image: localhost/claude-auth-workspace:latest
+    image: claude-auth-workspace:latest
     stdin_open: true
     tty: true
     userns_mode: keep-id
