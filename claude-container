@@ -135,8 +135,13 @@ if [[ -n $AGENT ]]; then
   if [[ $DRY -eq 0 ]]; then
     mkdir -p "$CLAUDE_CONFIG_DIR/.claude"
     [[ -f $CLAUDE_CONFIG_DIR/.claude.json ]] || echo '{}' > "$CLAUDE_CONFIG_DIR/.claude.json"
-    [[ -f $HOME/.claude/settings.json ]] && cp -n "$HOME/.claude/settings.json" "$CLAUDE_CONFIG_DIR/.claude/settings.json"
-    [[ -d $HOME/.claude/skills ]] && cp -Rn "$HOME/.claude/skills" "$CLAUDE_CONFIG_DIR/.claude/" 2>/dev/null
+    # Seed once. Don't use `cp -n`: BSD/macOS cp exits non-zero when it skips an existing file, which kills this set -e script.
+    if [[ -f $HOME/.claude/settings.json && ! -e $CLAUDE_CONFIG_DIR/.claude/settings.json ]]; then
+      cp "$HOME/.claude/settings.json" "$CLAUDE_CONFIG_DIR/.claude/settings.json" || true
+    fi
+    if [[ -d $HOME/.claude/skills && ! -e $CLAUDE_CONFIG_DIR/.claude/skills ]]; then
+      cp -R "$HOME/.claude/skills" "$CLAUDE_CONFIG_DIR/.claude/" || true
+    fi
   fi
   if [[ -z ${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-} ]]; then
     echo "note: no CLAUDE_CODE_OAUTH_TOKEN/ANTHROPIC_API_KEY set; $AGENT will need an interactive login" >&2
