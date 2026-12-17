@@ -22,8 +22,9 @@ Options:
   -c, --cert     Custom CA certificate path
   -h, --help     Show this help message and exit
 
-Agentbus (multi-agent coordination, see agentbus/README.md; set AGENTBUS_DIR if it
-is not next to this repo):
+Agentbus (multi-agent coordination, see agentbus/README.md). Set AGENTBUS_DIR to the
+agentbus checkout if it is not next to this repo; its state (db, worker output, token)
+lives in AGENTBUS_DATA, default ${XDG_STATE_HOME:-~/.local/state}/agentbus:
   --bus          Join the bus as the orchestrator (BUS_AGENT=orch), keeping the
                  normal read-write ~/.claude. Bus must already be running.
   --pool N       Start the bus and N headless workers first (implies --bus).
@@ -90,7 +91,11 @@ echo "RUN DIR: $RUN_DIR"
 run() { if [[ $DRY -eq 1 ]]; then echo "+ $*"; else "$@"; fi; }
 
 AGENTBUS_DIR="${AGENTBUS_DIR:-$RUN_DIR/../agentbus}"
-TOKEN_FILE="$HOME/.agentbus/token"
+# Runtime state (db, worker output, token) lives outside the code checkout, default per the XDG state convention.
+AGENTBUS_DATA="${AGENTBUS_DATA:-${XDG_STATE_HOME:-$HOME/.local/state}/agentbus}"
+TOKEN_FILE="$AGENTBUS_DATA/token"
+LEGACY_TOKEN_FILE="$HOME/.agentbus/token"   # earlier location; still honoured if the new one doesn't exist
+if [[ ! -s $TOKEN_FILE && -s $LEGACY_TOKEN_FILE ]]; then TOKEN_FILE="$LEGACY_TOKEN_FILE"; fi
 if [[ $BUS -eq 1 || $DOWN -eq 1 ]]; then
   [[ -f "$AGENTBUS_DIR/compose.agents.yml" ]] || { echo "agentbus not found at $AGENTBUS_DIR (set AGENTBUS_DIR)" >&2; exit 1; }
   AGENTBUS_DIR="$( cd "$AGENTBUS_DIR" && pwd -P )"
@@ -98,7 +103,7 @@ if [[ $BUS -eq 1 || $DOWN -eq 1 ]]; then
     ( umask 077; mkdir -p "$(dirname "$TOKEN_FILE")"; head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$TOKEN_FILE" )
   fi
   BUS_TOKEN="$(cat "$TOKEN_FILE" 2>/dev/null || echo unused)"
-  export AGENTBUS_DIR BUS_TOKEN
+  export AGENTBUS_DIR AGENTBUS_DATA BUS_TOKEN
 fi
 
 if [[ $DOWN -eq 1 ]]; then
@@ -157,7 +162,7 @@ if [[ $POOL -gt 0 ]]; then
   if [[ $DRY -eq 0 ]] && ! docker image inspect claude-auth-workspace >/dev/null 2>&1; then
     echo "image claude-auth-workspace not built yet; rerun with -b" >&2; exit 1
   fi
-  run mkdir -p "$AGENTBUS_DIR/data" "$AGENTBUS_DIR/shared"
+  run mkdir -p "$AGENTBUS_DATA/db" "$AGENTBUS_DATA/shared"
   run docker compose -f "$AGENTBUS_DIR/compose.agents.yml" up -d --scale worker="$POOL"
 fi
 
