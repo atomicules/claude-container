@@ -1,0 +1,9 @@
+# Overlay used by `claude-container --bus/--pool/--agent`: join the agentbus. Not loaded for a plain launch.
+services:
+  claude-auth-workspace:
+    environment:
+      BUS_URL: ${BUS_URL}
+      BUS_TOKEN: ${BUS_TOKEN}
+      BUS_AGENT: ${BUS_AGENT}
+    volumes:
+      - ${AGENTBUS_DIR}/bus:/usr/local/bin/bus:ro

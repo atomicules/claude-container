@@ -5,6 +5,11 @@ trap 'exit 1' INT
 
 BUILD=0
 CERT="/dev/null"
+BUS=0
+POOL=0
+DOWN=0
+DRY=0
+AGENT=""
 
 usage() {
   cat <<EOF
@@ -16,6 +21,17 @@ Options:
   -b, --build    Force a rebuild of the container image
   -c, --cert     Custom CA certificate path
   -h, --help     Show this help message and exit
+
+Agentbus (multi-agent coordination, see agentbus/README.md; set AGENTBUS_DIR if it
+is not next to this repo):
+  --bus          Join the bus as the orchestrator (BUS_AGENT=orch), keeping the
+                 normal read-write ~/.claude. Bus must already be running.
+  --pool N       Start the bus and N headless workers first (implies --bus).
+                 Workers need CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY set.
+  --agent NAME   Launch an extra interactive agent with its own isolated config
+                 dir (~/.claude-agents/NAME), never your real ~/.claude (implies --bus).
+  --down         Stop the bus and worker pool, then exit (no directory needed).
+  -n, --dry-run  Print the docker commands instead of running them.
 EOF
 }
 
@@ -36,6 +52,28 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 0
       ;;
+    --bus)
+      BUS=1
+      shift
+      ;;
+    --pool)
+      [[ $# -ge 2 && $2 =~ ^[1-9][0-9]*$ ]] || { echo "--pool needs a positive number" >&2; exit 1; }
+      POOL=$2; BUS=1
+      shift 2
+      ;;
+    --agent)
+      [[ $# -ge 2 && $2 =~ ^[A-Za-z0-9_-]+$ ]] || { echo "--agent needs a name ([A-Za-z0-9_-])" >&2; exit 1; }
+      AGENT=$2; BUS=1
+      shift 2
+      ;;
+    --down)
+      DOWN=1
+      shift
+      ;;
+    -n|--dry-run)
+      DRY=1
+      shift
+      ;;
     *)
       POSITIONAL_ARGS+=("$1")
       shift
@@ -45,19 +83,76 @@ done
 
 set -- ${POSITIONAL_ARGS[@]+"${POSITIONAL_ARGS[@]}"}
 
+RUN_DIR="$( cd "$(dirname "$( readlink "$0" || ls -1 "$0" )")" > /dev/null && pwd -P )"
+echo "RUN DIR: $RUN_DIR"
+
+# run: execute, or just print under --dry-run
+run() { if [[ $DRY -eq 1 ]]; then echo "+ $*"; else "$@"; fi; }
+
+AGENTBUS_DIR="${AGENTBUS_DIR:-$RUN_DIR/../agentbus}"
+TOKEN_FILE="$HOME/.agentbus/token"
+if [[ $BUS -eq 1 || $DOWN -eq 1 ]]; then
+  [[ -f "$AGENTBUS_DIR/compose.agents.yml" ]] || { echo "agentbus not found at $AGENTBUS_DIR (set AGENTBUS_DIR)" >&2; exit 1; }
+  AGENTBUS_DIR="$( cd "$AGENTBUS_DIR" && pwd -P )"
+  if [[ ! -s $TOKEN_FILE && $DOWN -eq 0 ]]; then
+    ( umask 077; mkdir -p "$(dirname "$TOKEN_FILE")"; head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$TOKEN_FILE" )
+  fi
+  BUS_TOKEN="$(cat "$TOKEN_FILE" 2>/dev/null || echo unused)"
+  export AGENTBUS_DIR BUS_TOKEN
+fi
+
+if [[ $DOWN -eq 1 ]]; then
+  run docker compose -f "$AGENTBUS_DIR/compose.agents.yml" down
+  exit 0
+fi
+
 if [[ $# -eq 0 ]]; then
   usage
   exit 1
 fi
 
-RUN_DIR="$( cd "$(dirname "$( readlink "$0" || ls -1 "$0" )")" > /dev/null && pwd -P )"
-echo "RUN DIR: $RUN_DIR"
-
 WORKING_DIR=$( cd "$1" > /dev/null && pwd )
 cd "$WORKING_DIR" || exit 1
 
 if [[ $BUILD -eq 1 ]]; then
-  docker build --no-cache --secret=id=custom-cert,src="$CERT",type=file -f "$RUN_DIR"/Dockerfile.claude -t claude-auth-workspace .
+  run docker build --no-cache --secret=id=custom-cert,src="$CERT",type=file -f "$RUN_DIR"/Dockerfile.claude -t claude-auth-workspace .
 fi
 
-CONTEXT="$WORKING_DIR" CLAUDE_CONTAINER_DIR="$RUN_DIR" docker compose -f "$RUN_DIR/compose.yml" run --rm claude-auth-workspace
+COMPOSE_FILES=(-f "$RUN_DIR/compose.yml")
+
+if [[ $BUS -eq 1 ]]; then
+  COMPOSE_FILES+=(-f "$RUN_DIR/compose.bus.yml")
+  # Podman and Docker name the host differently; override with BUS_URL if needed.
+  if docker --version 2>/dev/null | grep -qi podman; then HOSTNAME_FOR_BUS=host.containers.internal; else HOSTNAME_FOR_BUS=host.docker.internal; fi
+  export BUS_URL="${BUS_URL:-http://$HOSTNAME_FOR_BUS:8765}"
+  export BUS_AGENT="${AGENT:-orch}"
+fi
+
+if [[ -n $AGENT ]]; then
+  # Isolated config: own .claude.json and .claude, seeded with the shareable bits only.
+  # Auth comes from CLAUDE_CODE_OAUTH_TOKEN / ANTHROPIC_API_KEY, not a copy of your credentials.
+  export CLAUDE_CONFIG_DIR="$HOME/.claude-agents/$AGENT"
+  if [[ $DRY -eq 0 ]]; then
+    mkdir -p "$CLAUDE_CONFIG_DIR/.claude"
+    [[ -f $CLAUDE_CONFIG_DIR/.claude.json ]] || echo '{}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+    [[ -f $HOME/.claude/settings.json ]] && cp -n "$HOME/.claude/settings.json" "$CLAUDE_CONFIG_DIR/.claude/settings.json"
+    [[ -d $HOME/.claude/skills ]] && cp -Rn "$HOME/.claude/skills" "$CLAUDE_CONFIG_DIR/.claude/" 2>/dev/null
+  fi
+  if [[ -z ${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-} ]]; then
+    echo "note: no CLAUDE_CODE_OAUTH_TOKEN/ANTHROPIC_API_KEY set; $AGENT will need an interactive login" >&2
+  fi
+fi
+
+if [[ $POOL -gt 0 ]]; then
+  if [[ -z ${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-} ]]; then
+    echo "warning: no CLAUDE_CODE_OAUTH_TOKEN/ANTHROPIC_API_KEY set; pool workers cannot authenticate" >&2
+  fi
+  if [[ $DRY -eq 0 ]] && ! docker image inspect claude-auth-workspace >/dev/null 2>&1; then
+    echo "image claude-auth-workspace not built yet; rerun with -b" >&2; exit 1
+  fi
+  run mkdir -p "$AGENTBUS_DIR/data" "$AGENTBUS_DIR/shared"
+  run docker compose -f "$AGENTBUS_DIR/compose.agents.yml" up -d --scale worker="$POOL"
+fi
+
+export CONTEXT="$WORKING_DIR" CLAUDE_CONTAINER_DIR="$RUN_DIR"
+run docker compose "${COMPOSE_FILES[@]}" run --rm claude-auth-workspace
