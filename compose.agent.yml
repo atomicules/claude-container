@@ -1,0 +1,8 @@
+# Overlay used by `claude-container --agent NAME` when CLAUDE_CODE_OAUTH_TOKEN and/or ANTHROPIC_API_KEY is set on the host:
+# forwards them so the isolated agent authenticates without a copy of your credentials. Never loaded for the orchestrator.
+# List form = passed through only if set on the host.
+services:
+  claude-auth-workspace:
+    environment:
+      - CLAUDE_CODE_OAUTH_TOKEN
+      - ANTHROPIC_API_KEY
