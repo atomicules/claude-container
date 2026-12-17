@@ -1,0 +1,8 @@
+# Overlay used by `claude-container --dir-config`. Tells Claude Code to keep .claude.json INSIDE the mounted
+# ~/.claude directory (via CLAUDE_CONFIG_DIR), so the single-file bind mount of ~/.claude.json is no longer used.
+# A single-file bind mount goes stale (points at a deleted file) when another process replaces ~/.claude.json;
+# a directory mount does not.
+services:
+  claude-auth-workspace:
+    environment:
+      CLAUDE_CONFIG_DIR: /home/node/.claude

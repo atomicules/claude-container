@@ -8,6 +8,7 @@ CERT="/dev/null"
 BUS=0
 POOL=0
 DOWN=0
+DIRCONF=0
 DRY=0
 AGENT=""
 
@@ -33,6 +34,12 @@ lives in AGENTBUS_DATA, default ${XDG_STATE_HOME:-~/.local/state}/agentbus:
                  dir (~/.claude-agents/NAME), never your real ~/.claude (implies --bus).
   --down         Stop the bus and worker pool, then exit (no directory needed).
   -n, --dry-run  Print the docker commands instead of running them.
+
+Other:
+  --dir-config   Keep Claude's .claude.json inside ~/.claude (mounted as a directory) instead of
+                 bind-mounting ~/.claude.json as a single file, which can go stale when another
+                 session replaces it. Seeds ~/.claude/.claude.json from ~/.claude.json once. That
+                 file is then separate from ~/.claude.json; use this flag consistently.
 EOF
 }
 
@@ -69,6 +76,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --down)
       DOWN=1
+      shift
+      ;;
+    --dir-config)
+      DIRCONF=1
       shift
       ;;
     -n|--dry-run)
@@ -152,6 +163,14 @@ if [[ -n $AGENT ]]; then
     echo "note: no CLAUDE_CODE_OAUTH_TOKEN/ANTHROPIC_API_KEY set; $AGENT will need an interactive login" >&2
   else
     COMPOSE_FILES+=(-f "$RUN_DIR/compose.agent.yml")
+  fi
+fi
+
+if [[ $DIRCONF -eq 1 ]]; then
+  COMPOSE_FILES+=(-f "$RUN_DIR/compose.dirconfig.yml")
+  CFG_BASE="${CLAUDE_CONFIG_DIR:-$HOME}"
+  if [[ -f $CFG_BASE/.claude.json && -d $CFG_BASE/.claude && ! -e $CFG_BASE/.claude/.claude.json ]]; then
+    run cp "$CFG_BASE/.claude.json" "$CFG_BASE/.claude/.claude.json" || true
   fi
 fi
 
